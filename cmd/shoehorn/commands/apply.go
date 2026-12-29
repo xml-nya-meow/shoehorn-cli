@@ -1,8 +1,8 @@
 package commands
 
 import (
+	"errors"
 	"fmt"
-	"os"
 
 	"github.com/shoehorn-dev/shoehorn-cli/pkg/api"
 	"github.com/shoehorn-dev/shoehorn-cli/pkg/tui"
@@ -80,7 +80,7 @@ func runApply(cmd *cobra.Command, _ []string) error {
 		_, getErr := client.GetEntity(ctx, r.ServiceID)
 		if getErr != nil && !api.IsNotFound(getErr) {
 			results = append(results, applyResult{ServiceID: r.ServiceID, Name: r.Name, Err: getErr})
-			fmt.Fprintf(os.Stderr, "  [%d/%d] error checking %s: %v\n", i+1, len(resources), r.ServiceID, getErr)
+			fmt.Fprintf(cmd.ErrOrStderr(), "  [%d/%d] error checking %s: %v\n", i+1, len(resources), r.ServiceID, getErr)
 			if api.IsNotAuthenticated(getErr) {
 				return fmt.Errorf("authentication failed: %w", getErr)
 			}
@@ -107,9 +107,14 @@ func runApply(cmd *cobra.Command, _ []string) error {
 		})
 
 		if applyErr != nil {
-			fmt.Fprintf(os.Stderr, "  [%d/%d] %s %s: %v\n", i+1, len(resources), action, r.ServiceID, applyErr)
+			message := applyErr.Error()
+			var apiErr *api.APIError
+			if errors.Is(applyErr, api.ErrValidation) && errors.As(applyErr, &apiErr) && apiErr.Message != "" {
+				message = apiErr.Message
+			}
+			fmt.Fprintf(cmd.ErrOrStderr(), "  [%d/%d] failed %s: %s\n", i+1, len(resources), r.ServiceID, message)
 		} else {
-			fmt.Fprintf(os.Stderr, "  [%d/%d] %s %s\n", i+1, len(resources), action, r.ServiceID)
+			fmt.Fprintf(cmd.ErrOrStderr(), "  [%d/%d] %s %s\n", i+1, len(resources), action, r.ServiceID)
 		}
 	}
 
@@ -139,11 +144,13 @@ func runApply(cmd *cobra.Command, _ []string) error {
 	)
 	if failed > 0 {
 		body += fmt.Sprintf("\n%s  %d", tui.LabelStyle.Render("Failed"), failed)
-	}
-	fmt.Println(tui.SuccessBox("Apply Complete", body))
-
-	if failed > 0 {
+		title := "Apply failed"
+		if created+updated > 0 {
+			title = "Applied with errors"
+		}
+		fmt.Fprintln(cmd.OutOrStdout(), tui.ErrorBox(title, body))
 		return fmt.Errorf("%d resource(s) failed to apply", failed)
 	}
+	fmt.Fprintln(cmd.OutOrStdout(), tui.SuccessBox("Apply Complete", body))
 	return nil
 }

@@ -357,7 +357,7 @@ const (
 	maxRawBody       = 200
 )
 
-// parseAPIError reads either error envelope the API sends, falling back to the raw body.
+// parseAPIError reads API errors and manifest validation failures, falling back to the raw body.
 // Every server string is cleaned before it can reach a terminal.
 func parseAPIError(status int, body []byte) *APIError {
 	var nested ErrorResponse
@@ -372,6 +372,20 @@ func parseAPIError(status int, body []byte) *APIError {
 		}
 		if message != "" || flat.Code != "" {
 			return NewAPIError(status, cleanServerText(message, maxServerMessage), cleanServerText(flat.Code, maxServerCode))
+		}
+	}
+	if status == http.StatusBadRequest || status == http.StatusUnprocessableEntity {
+		var result ManifestValidationResult
+		if err := json.Unmarshal(body, &result); err == nil {
+			var messages []string
+			for _, problem := range result.Errors {
+				if problem.Message != "" {
+					messages = append(messages, problem.Message)
+				}
+			}
+			if len(messages) > 0 {
+				return NewAPIError(status, cleanServerText(strings.Join(messages, "; "), maxServerMessage), "")
+			}
 		}
 	}
 	return NewAPIError(status, cleanServerText(string(body), maxRawBody), "")
